@@ -17,12 +17,10 @@ What this file does (app.py):
 # >>> START OF STEP 4: INTERACTIVE STREAMLIT MAP & FILTERS (app.py) <<<
 # ==============================================================================
 
+import requests
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-
-# Google Sheets connector for permanent saving
-from streamlit_gsheets import GSheetsConnection
 
 # Cached live OpenStreetMap fetcher from src/data_loader.py
 from src.data_loader import load_live_church_data
@@ -45,7 +43,7 @@ st.caption(
 
 
 # ------------------------------------------------------------------------------
-# 4B. GOOGLE SHEETS HELPER FUNCTIONS (PERMANENT STORAGE)
+# 4B. GOOGLE SHEETS HELPER FUNCTIONS (PERMANENT STORAGE VIA APPS SCRIPT)
 # ------------------------------------------------------------------------------
 # These two functions connect to a Google Sheet using Streamlit Secrets.
 # If Secrets aren't configured yet, the app safely falls back to session memory.
@@ -54,11 +52,11 @@ SCHEMA_COLUMNS = [
     "name", "category", "denomination_or_focus", "region",
     "district", "latitude", "longitude", "status", "contact",
 ]
-import requests
+
 
 def load_registered_from_gsheets():
     """Reads permanently registered churches from Google Sheets via Apps Script."""
-    webapp_url = st.secrets.get("GSHEETS_WEBAPP_URL")
+    webapp_url = st.secrets.get("SCRIPT_URL")
     if not webapp_url:
         return pd.DataFrame(columns=SCHEMA_COLUMNS), False
     try:
@@ -79,9 +77,9 @@ def load_registered_from_gsheets():
 
 def save_record_to_gsheets(new_record):
     """Appends one new church/parachurch registration to Google Sheets via Apps Script."""
-    webapp_url = st.secrets.get("GSHEETS_WEBAPP_URL")
+    webapp_url = st.secrets.get("SCRIPT_URL")
     if not webapp_url:
-        return False, "GSHEETS_WEBAPP_URL not added to Streamlit Secrets yet. Saved to session only."
+        return False, "SCRIPT_URL not added to Streamlit Secrets yet. Saved to session only."
     try:
         resp = requests.post(webapp_url, json=new_record, timeout=15)
         resp.raise_for_status()
