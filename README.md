@@ -1,0 +1,7 @@
+
+sheets url
+https://script.google.com/macros/s/AKfycbzoNd_shcOUhuuxhoelX8BH7WfwvzXzVobcOzrGX57ZyESvOcVY5s-jKQ4TndHH0fNS/exec
+
+
+deployment id
+AKfycbzoNd_shcOUhuuxhoelX8BH7WfwvzXzVobcOzrGX57ZyESvOcVY5s-jKQ4TndHH0fNS 
