@@ -37,12 +37,29 @@ SCHEMA_COLUMNS = [
     "contact",
 ]
 
+# Backup Overpass mirrors so if one server times out, others can answer
+OVERPASS_ENDPOINTS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://lz4.overpass-api.de/api/interpreter",
+]
+
+# Identify our app politely as required by public OpenStreetMap services
+HEADERS = {
+    "User-Agent": "SacredChargeGhanaMap/1.0 (https://github.com/atuahene-lab/sacred_charge)",
+}
+
+# Split Ghana into South and North bands to reduce single-request timeouts
+GHANA_BANDS = [
+    (4.73, -3.26, 8.00, 1.20),
+    (8.00, -3.26, 11.17, 1.20),
+]
+
 
 # ------------------------------------------------------------------------------
 # 2. BACKUP STARTER RECORDS (IN-MEMORY ONLY)
 # ------------------------------------------------------------------------------
-# If the live Overpass API is temporarily busy or times out, the app uses
-# these verified Ghana records so the map still opens instead of crashing.
+# Used only if all Overpass servers fail or return no records.
 
 BACKUP_RECORDS = [
     {
@@ -106,31 +123,50 @@ BACKUP_RECORDS = [
 # ------------------------------------------------------------------------------
 # 3. FETCH LIVE DATA FROM OPENSTREETMAP (OVERPASS API)
 # ------------------------------------------------------------------------------
-# This function sends a live query to OpenStreetMap asking for all mapped
-# Christian churches and religious/parachurch offices inside Ghana's borders.
-
-def fetch_live_osm_ghana():
-    """
-    Pulls Christian places of worship and religious offices directly from
-    OpenStreetMap's Overpass API for Ghana's bounding box.
-    """
-    overpass_url = "https://overpass-api.de/api/interpreter"
-
-    # Ghana bounding box: South=4.73, West=-3.26, North=11.17, East=1.20
-    query = """
-    [out:json][timeout:60];
+def _query_overpass_band(bbox):
+    """Queries Overpass mirrors for one South/North band of Ghana."""
+    south, west, north, east = bbox
+    query = f"""
+    [out:json][timeout:45];
     (
-      node["amenity"="place_of_worship"]["religion"="christian"](4.73,-3.26,11.17,1.20);
-      way["amenity"="place_of_worship"]["religion"="christian"](4.73,-3.26,11.17,1.20);
-      node["office"="religion"](4.73,-3.26,11.17,1.20);
-      way["office"="religion"](4.73,-3.26,11.17,1.20);
+      nwr["amenity"="place_of_worship"]["religion"="christian"]({south},{west},{north},{east});
+      nwr["office"="religion"]({south},{west},{north},{east});
     );
     out center;
     """
+    last_err = None
+    for endpoint in OVERPASS_ENDPOINTS:
+        try:
+            resp = requests.post(
+                endpoint,
+                data={"data": query},
+                headers=HEADERS,
+                timeout=60,
+            )
+            resp.raise_for_status()
+            return resp.json().get("elements", [])
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"All Overpass endpoints failed for {bbox}: {last_err}")
 
-    response = requests.post(overpass_url, data={"data": query}, timeout=90)
-    response.raise_for_status()
-    return response.json().get("elements", [])
+
+def fetch_live_osm_ghana():
+    """
+    Pulls Christian places of worship and religious offices across Ghana
+    in two bands so Overpass is less likely to time out.
+    """
+    elements = []
+    errors = []
+    for band in GHANA_BANDS:
+        try:
+            elements.extend(_query_overpass_band(band))
+        except Exception as exc:
+            errors.append(str(exc))
+
+    # If both bands failed completely, raise so the caller knows why
+    if not elements and errors:
+        raise RuntimeError(" | ".join(errors))
+    return elements
 
 
 # ------------------------------------------------------------------------------
@@ -147,7 +183,7 @@ def parse_and_clean(elements):
     for item in elements:
         tags = item.get("tags", {})
 
-        # Get coordinates (nodes have lat/lon directly; buildings use 'center')
+        # Nodes carry lat/lon directly; ways/relations use 'center'
         if "lat" in item and "lon" in item:
             lat, lon = item["lat"], item["lon"]
         elif "center" in item:
@@ -155,10 +191,8 @@ def parse_and_clean(elements):
         else:
             continue
 
-        # Classify as Parachurch/Office or Church
         category = "Parachurch" if tags.get("office") == "religion" else "Church"
 
-        # Combine any available contact details
         contact_parts = [
             tags.get("phone"),
             tags.get("website"),
@@ -170,7 +204,7 @@ def parse_and_clean(elements):
         records.append({
             "name": tags.get("name", "N/A"),
             "category": category,
-            "denomination_or_focus": tags.get("denomination", "N/A").title(),
+            "denomination_or_focus": str(tags.get("denomination", "N/A")).title(),
             "region": tags.get("addr:region", tags.get("addr:state", "N/A")),
             "district": tags.get("addr:district", tags.get("addr:city", "N/A")),
             "latitude": lat,
@@ -179,10 +213,8 @@ def parse_and_clean(elements):
             "contact": contact,
         })
 
-    # Build the table in memory (no CSV saved)
     df = pd.DataFrame(records, columns=SCHEMA_COLUMNS)
 
-    # Clean text fields and fill blanks with "N/A"
     text_cols = [
         "name", "category", "denomination_or_focus",
         "region", "district", "status", "contact"
@@ -233,9 +265,6 @@ def parse_and_clean(elements):
 # ------------------------------------------------------------------------------
 # 5. MAIN CACHED FUNCTION FOR APP.PY
 # ------------------------------------------------------------------------------
-# This is the single function app.py will call. It fetches live data once per
-# day (86400 seconds) and returns a ready-to-map DataFrame directly in memory.
-
 @st.cache_data(ttl=86400, show_spinner="Fetching live Ghana church & parachurch locations...")
 def load_live_church_data():
     """
