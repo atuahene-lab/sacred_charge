@@ -1,0 +1,17 @@
+# ==============================================================================
+# >>> START OF STEP 3A: REQUIREMENTS.TXT <<<
+# ==============================================================================
+# This file tells Streamlit Community Cloud which Python libraries to install
+# before running app.py.
+
+streamlit>=1.32.0
+pandas>=2.0.0
+plotly>=5.20.0
+requests>=2.31.0
+
+# Optional: Uncomment the line below later if you overlay GeoJSON shapefiles
+# geopandas>=0.14.0
+
+# ==============================================================================
+# >>> END OF STEP 3A: REQUIREMENTS.TXT <<<
+# ==============================================================================
