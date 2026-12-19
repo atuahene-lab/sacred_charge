@@ -54,15 +54,20 @@ SCHEMA_COLUMNS = [
     "name", "category", "denomination_or_focus", "region",
     "district", "latitude", "longitude", "status", "contact",
 ]
+import requests
 
 def load_registered_from_gsheets():
-    """Reads all permanently registered churches from Google Sheets."""
+    """Reads permanently registered churches from Google Sheets via Apps Script."""
+    webapp_url = st.secrets.get("GSHEETS_WEBAPP_URL")
+    if not webapp_url:
+        return pd.DataFrame(columns=SCHEMA_COLUMNS), False
     try:
-        conn = st.connection("gsheets", type=GSheetsConnection)
-        sheet_df = conn.read(ttl=60)  # Refresh from sheet every 60 seconds
-        if sheet_df is None or sheet_df.empty:
+        resp = requests.get(webapp_url, timeout=15)
+        resp.raise_for_status()
+        data = resp.json()
+        if not data:
             return pd.DataFrame(columns=SCHEMA_COLUMNS), True
-        # Keep only our expected schema columns
+        sheet_df = pd.DataFrame(data)
         for col in SCHEMA_COLUMNS:
             if col not in sheet_df.columns:
                 sheet_df[col] = "N/A"
@@ -73,22 +78,16 @@ def load_registered_from_gsheets():
 
 
 def save_record_to_gsheets(new_record):
-    """Appends one new church/parachurch registration to Google Sheets."""
+    """Appends one new church/parachurch registration to Google Sheets via Apps Script."""
+    webapp_url = st.secrets.get("GSHEETS_WEBAPP_URL")
+    if not webapp_url:
+        return False, "GSHEETS_WEBAPP_URL not added to Streamlit Secrets yet. Saved to session only."
     try:
-        conn = st.connection("gsheets", type=GSheetsConnection)
-        existing_df = conn.read(ttl=0)
-        new_row_df = pd.DataFrame([new_record], columns=SCHEMA_COLUMNS)
-
-        if existing_df is None or existing_df.empty:
-            updated_df = new_row_df
-        else:
-            existing_df = existing_df[SCHEMA_COLUMNS]
-            updated_df = pd.concat([existing_df, new_row_df], ignore_index=True)
-
-        conn.update(data=updated_df)
+        resp = requests.post(webapp_url, json=new_record, timeout=15)
+        resp.raise_for_status()
         return True, "Saved permanently to Google Sheets!"
     except Exception as e:
-        return False, f"Google Sheets not configured yet ({e}). Saved to current session only."
+        return False, f"Could not reach Google Sheets ({e}). Saved to current session only."
 
 
 # ------------------------------------------------------------------------------
